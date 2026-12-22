@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>CENTAURI v3</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0c0e;font-family:system-ui,sans-serif;color:#d8dde2;touch-action:none}
+#hud{position:fixed;top:8px;left:8px;background:#15171acc;border:1px solid #3a3f45;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;min-width:200px;pointer-events:none}
+#hud b{color:#ffb347}.c{color:#4fd8e8}.r{color:#ff6a5a}
+#log{position:fixed;top:8px;right:8px;width:210px;font-size:11px;background:#15171acc;border:1px solid #3a3f45;border-radius:8px;padding:6px;pointer-events:none}
+#mm{position:fixed;right:8px;bottom:62px;width:150px;height:150px;border:1px solid #4a4f55;border-radius:8px;background:#101214}
+#bar{position:fixed;bottom:8px;left:8px;right:8px;display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+button{background:#1c1f23;color:#ffb347;border:1px solid #4a4f55;border-radius:6px;padding:10px 12px;font-size:13px;white-space:nowrap}
+button.on{background:#ffb347;color:#111}
+#load{position:fixed;inset:0;background:#0b0c0e;display:flex;align-items:center;justify-content:center;font-size:20px;color:#ffb347;z-index:9}
+</style></head><body>
+<div id="load">CENTAURI - generating planet...</div>
+<div id="hud"></div><div id="log"></div><canvas id="mm" width="150" height="150"></canvas>
+<div id="bar"></div>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+setTimeout(()=>{try{main()}catch(e){document.getElementById('load').innerHTML='Error: '+e.message}},50);
+function main(){
+function hash(x,y){let h=x*374761393+y*668265263;h=(h^(h>>13))*1274126177;return ((h^(h>>16))>>>0)/4294967295}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+ return hash(xi,yi)*(1-u)*(1-v)+hash(xi+1,yi)*u*(1-v)+hash(xi,yi+1)*(1-u)*v+hash(xi+1,yi+1)*u*v}
+function fbm(x,y){let a=1,f=1,s=0,n=0;for(let i=0;i<6;i++){s+=a*vnoise(x*f,y*f);n+=a;a*=.5;f*=2}return s/n}
+function ridge(x,y){let a=1,f=1,s=0,n=0;for(let i=0;i<5;i++){s+=a*(1-Math.abs(vnoise(x*f,y*f)*2-1));n+=a;a*=.5;f*=2}return s/n}
+const SIZE=800,LZ=6;
+const CRATERS=[];for(let i=0;i<14;i++)CRATERS.push({x:(hash(i,1)-.5)*SIZE*.9,z:(hash(i,2)-.5)*SIZE*.9,r:30+hash(i,3)*70,d:6+hash(i,4)*14});
+CRATERS.push({x:120,z:-90,r:55,d:12});
+function height(x,z){const nx=x/SIZE,nz=z/SIZE;
+ let h=fbm(nx*3+10,nz*3+10)*14+Math.pow(ridge(nx*2+50,nz*2+50),2.5)*Math.max(0,fbm(nx*1.2+5,nz*1.2+5)-.35)*2.2*90;
+ for(const c of CRATERS){const d=Math.hypot(x-c.x,z-c.z)/c.r;if(d<1.3){if(d<1)h-=(1-d*d)*c.d;h+=Math.exp(-Math.pow((d-1.05)*5,2))*c.d*.35}}
+ const dl=Math.hypot(x,z);if(dl<34){const t=Math.min(1,Math.max(0,(dl-16)/18));h=h*t+LZ*(1-t)}
+ return h}
+
+// renderer / scene
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xc89a78);scene.fog=new THREE.Fog(0xc89a78,120,650);
+const cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.5,4000);cam.position.set(40,30,50);
+const ctl=new OrbitControls(cam,renderer.domElement);ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*.48;ctl.minDistance=5;ctl.maxDistance=500;
+ctl.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_PAN};
+const sun=new THREE.DirectionalLight(0xfff0dd,3);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-90,right:90,top:90,bottom:-90,near:1,far:500});scene.add(sun,sun.target);
+const hemi=new THREE.HemisphereLight(0xe0b896,0x5a3a2a,.6);scene.add(hemi);
+
+// terrain detail texture
+const cv=document.createElement('canvas');cv.width=cv.height=256;const cx=cv.getContext('2d'),id=cx.createImageData(256,256);
+for(let y=0;y<256;y++)for(let x=0;x<256;x++){const n=vnoise(x*.15,y*.15)*.5+vnoise(x*.5,y*.5)*.3+Math.random()*.2;const v=150+n*105;const k=(y*256+x)*4;id.data[k]=id.data[k+1]=id.data[k+2]=v;id.data[k+3]=255}
+cx.putImageData(id,0,0);const dtex=new THREE.CanvasTexture(cv);dtex.wrapS=dtex.wrapT=THREE.RepeatWrapping;dtex.repeat.set(220,220);dtex.colorSpace=THREE.SRGBColorSpace;dtex.anisotropy=8;
+const SEG=400,geo=new THREE.PlaneGeometry(SIZE,SIZE,SEG,SEG);geo.rotateX(-Math.PI/2);
+const pos=geo.attributes.position,col=new Float32Array(pos.count*3);
+for(let i=0;i<pos.count;i++)pos.setY(i,height(pos.getX(i),pos.getZ(i)));
+geo.computeVertexNormals();const nrm=geo.attributes.normal;
+for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i),h=pos.getY(i),s=1-nrm.getY(i),n=fbm(x*.08,z*.08),m=fbm(x*.01+30,z*.01);
+ let r=.62+n*.2,g=.38+n*.12,b=.26+n*.08;
+ if(m>.6){r*=.8;g*=.85}
+ if(m<.38){r=r*.7+.3*.75;g=g*.7+.3*.55;b=b*.7+.3*.35}
+ if(h>45){const t=Math.min(1,(h-45)/30);r+=(.55-r)*t;g+=(.52-g)*t;b+=(.5-b)*t}
+ if(h<1.5){const t=Math.min(1,(1.5-h)/4);r+=(.8-r)*t;g+=(.88-g)*t;b+=(.95-b)*t}
+ const rk=Math.min(1,s*3);r=r*(1-rk)+.32*rk;g=g*(1-rk)+.28*rk;b=b*(1-rk)+.27*rk;col[i*3]=r;col[i*3+1]=g;col[i*3+2]=b}
+geo.setAttribute('color',new THREE.BufferAttribute(col,3));
+const tm=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,map:dtex,bumpMap:dtex,bumpScale:2.5});
+tm.onBeforeCompile=sh=>{sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>','#ifdef USE_MAP\n vec4 sd1=texture2D(map,vMapUv);vec4 sd2=texture2D(map,vMapUv*0.043+vec2(.37,.11));vec4 sd3=texture2D(map,vMapUv*0.0071);diffuseColor*=sd1*sd2*sd3*2.0;\n#endif')};
+const terrain=new THREE.Mesh(geo,tm);
+terrain.receiveShadow=true;scene.add(terrain);
+// rocks
+{const N=1800,im=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),new THREE.MeshStandardMaterial({color:0x56443a,roughness:.95}),N),d=new THREE.Object3D();
+ for(let i=0;i<N;i++){const x=(Math.random()-.5)*SIZE*.95,z=(Math.random()-.5)*SIZE*.95;if(Math.hypot(x,z)<28){d.scale.setScalar(0);d.updateMatrix();im.setMatrixAt(i,d.matrix);continue}
+ const s=.3+Math.pow(Math.random(),3)*3;d.position.set(x,height(x,z)+s*.3,z);d.scale.set(s,s*(.5+Math.random()*.5),s*(.7+Math.random()*.6));d.rotation.set(Math.random()*3,Math.random()*3,Math.random()*3);d.updateMatrix();im.setMatrixAt(i,d.matrix)}
+ scene.add(im)}
+// stars + sun disc
+const sp=new Float32Array(1500*3);for(let i=0;i<1500;i++){const u=Math.random()*Math.PI*2,v=Math.acos(Math.random()*.95+.05);sp[i*3]=Math.sin(v)*Math.cos(u)*2500;sp[i*3+1]=Math.cos(v)*2500;sp[i*3+2]=Math.sin(v)*Math.sin(u)*2500}
+const starGeo=new THREE.BufferGeometry();starGeo.setAttribute('position',new THREE.BufferAttribute(sp,3));
+const stars=new THREE.Points(starGeo,new THREE.PointsMaterial({size:2,sizeAttenuation:false,color:0xffffff,transparent:true,opacity:0,fog:false}));scene.add(stars);
+const sunDisc=new THREE.Mesh(new THREE.SphereGeometry(55,16,16),new THREE.MeshBasicMaterial({color:0xfff2cc,fog:false}));scene.add(sunDisc);
+// dust particles
+const DN=1400,dp=new Float32Array(DN*3);for(let i=0;i<DN*3;i++)dp[i]=(Math.random()-.5)*140;
+const dGeo=new THREE.BufferGeometry();dGeo.setAttribute('position',new THREE.BufferAttribute(dp,3));
+const dust=new THREE.Points(dGeo,new THREE.PointsMaterial({size:.7,color:0xe0b890,transparent:true,opacity:.15,depthWrite:false}));dust.frustumCulled=false;scene.add(dust);
+const skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:{top:{value:new THREE.Color()},hor:{value:new THREE.Color()},sd:{value:new THREE.Vector3(0,1,0)},day:{value:1}},
+vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+fragmentShader:'uniform vec3 top;uniform vec3 hor;uniform vec3 sd;uniform float day;varying vec3 vP;void main(){vec3 d=normalize(vP);float t=pow(clamp(d.y,0.0,1.0),0.45);vec3 c=mix(hor,top,t);float s=max(dot(d,normalize(sd)),0.0);c+=vec3(.25,.45,.9)*pow(s,300.0)*day*1.5;c+=vec3(1.0,.7,.45)*pow(s,10.0)*.35*day;gl_FragColor=vec4(c,1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'});
+const skyDome=new THREE.Mesh(new THREE.SphereGeometry(3500,24,16),skyMat);skyDome.renderOrder=-1000;skyDome.frustumCulled=false;scene.add(skyDome);
+
+// materials & helpers
+const M=(c,r=.6,m=.3,e=0)=>{const x=new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});if(e){x.emissive=new THREE.Color(e)}return x};
+const mats={hull:M(0xcfd3d6,.45,.6),dark:M(0x2a2d31,.7,.4),amber:M(0xffb347,.4,.2),glass:M(0x335566,.1,.8),solar:M(0x1a2a55,.2,.7),conc:M(0x6d6862,.9,.1),
+ win:M(0x222222,.3,.2,0xffb347),cyanE:M(0x113333,.3,.3,0x2fd0e0),tglass:new THREE.MeshStandardMaterial({color:0x99ccdd,transparent:true,opacity:.3,roughness:.05,metalness:.2}),plant:M(0x2a8a3a,.8,0,0x0a3a10),suit:M(0xeeeeee,.7,.1),visor:M(0xd49a2a,.1,.9)};
+function box(w,h,d,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.castShadow=o.receiveShadow=true;return o}
+function cyl(rt,rb,h,m,s=16){const o=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,s),m);o.castShadow=o.receiveShadow=true;return o}
+function place(o,x,z,yo=0){o.position.set(x,height(x,z)+yo,z);scene.add(o)}
+function found(g,r){const f=cyl(r,r*1.1,3,mats.conc,20);f.position.y=-.8;g.add(f)}
+
+// lander
+const lander=new THREE.Group();
+{const b=cyl(4,6,6,mats.hull,8);b.position.y=5;lander.add(b);const t=cyl(2,4,3,mats.hull,8);t.position.y=9.5;lander.add(t);
+ const w=box(2,1,.2,mats.glass);w.position.set(0,6,3.5);lander.add(w);
+ const dish=new THREE.Mesh(new THREE.SphereGeometry(1.6,12,8,0,Math.PI*2,0,Math.PI/2.5),mats.hull);dish.position.set(0,11.2,0);dish.rotation.x=-.5;lander.add(dish);
+ for(let i=0;i<4;i++){const a=i*Math.PI/2+Math.PI/4,l=box(.4,6,.4,mats.dark);l.position.set(Math.cos(a)*5,3,Math.sin(a)*5);l.rotation.z=Math.cos(a)*-.35;l.rotation.x=Math.sin(a)*.35;lander.add(l);const p=cyl(1.2,1.2,.3,mats.dark);p.position.set(Math.cos(a)*6.4,.15,Math.sin(a)*6.4);lander.add(p)}
+ const bl=new THREE.PointLight(0xffb347,40,60);bl.position.y=12;lander.add(bl);const bm=new THREE.Mesh(new THREE.SphereGeometry(.5),new THREE.MeshBasicMaterial({color:0xffb347}));bm.position.y=13.6;lander.add(bm)}
+lander.position.set(0,LZ,0);scene.add(lander);
+
+// state
+const S={hour:8,day:1,speed:1,Fe:250,H2O:60,O2:100,food:40,ice:0,battery:300,flux:0,dust:0,dustT:20,dustTarget:0,solarOut:0,load:0,ship:-9,res:{done:[],cur:null,prog:0},rad:0,radT:60,log:[]};
+const structures=[],colonists=[],rovers=[],deposits=[];
+const cnt=t=>structures.filter(s=>s.type===t).length;
+const has=id=>S.res.done.includes(id);const batCapF=()=>(400+200*cnt('battery'))*(has('bat')?1.5:1);
+const logEl=document.getElementById('log');
+function logMsg(m){S.log.unshift(`D${S.day} ${String(Math.floor(S.hour)).padStart(2,'0')}h ${m}`);S.log.length=Math.min(S.log.length,7);logEl.innerHTML=S.log.join('<br>')}
+
+// structures
+function addSolar(x,z){const g=new THREE.Group();found(g,3);for(let i=-1;i<=1;i++){const p=box(5,.15,3.5,mats.solar);p.position.set(i*5.4,2.2,0);p.rotation.x=-.45;g.add(p);const s=cyl(.15,.15,2.2,mats.dark,6);s.position.set(i*5.4,1,0);g.add(s)}place(g,x,z);return g}
+function addBattery(x,z){const g=new THREE.Group();found(g,4);for(let i=-1;i<=1;i++){const b=box(2,2.6,3,mats.hull);b.position.set(i*2.4,1.5,0);g.add(b);const s=box(1.6,.2,.1,mats.cyanE);s.position.set(i*2.4,2.2,1.55);g.add(s)}place(g,x,z);return g}
+function addOx(x,z){const g=new THREE.Group();found(g,4);const t=cyl(1.8,1.8,4,mats.hull);t.position.y=2;g.add(t);const t2=cyl(1.3,1.3,3,mats.hull);t2.position.set(3,1.5,0);g.add(t2);const b=box(3,2,3,mats.amber);b.position.set(-3,1,0);g.add(b);const p=cyl(.15,.15,6,mats.dark,6);p.position.set(0,5,0);g.add(p);place(g,x,z);return g}
+function addExt(x,z){const g=new THREE.Group();found(g,3.5);const t=box(3,3,3,mats.hull);t.position.y=1.5;g.add(t);const d=cyl(.3,.3,6,mats.dark,6);d.position.set(0,6,0);g.add(d);const dr=cyl(.9,.9,.5,mats.amber);dr.position.set(2.2,.5,0);g.add(dr);place(g,x,z);return g}
+function addHab(x,z){const g=new THREE.Group();found(g,6);const m=cyl(2.6,2.6,9,mats.hull,20);m.rotation.z=Math.PI/2;m.position.y=3.2;g.add(m);
+ for(const s of[-1,1]){const c=new THREE.Mesh(new THREE.SphereGeometry(2.6,16,10),mats.hull);c.position.set(s*4.5,3.2,0);c.castShadow=true;g.add(c)}
+ for(let i=-2;i<=2;i++){const w=box(.9,.7,.1,mats.win);w.position.set(i*1.6,3.6,2.55);g.add(w);const w2=w.clone();w2.position.z=-2.55;g.add(w2)}
+ const a=box(2,2.6,2,mats.dark);a.position.set(0,1.3,3.6);g.add(a);const l=new THREE.PointLight(0xffb866,6,16);l.position.set(0,2,4);g.add(l);place(g,x,z);return g}
+function addGH(x,z){const g=new THREE.Group();found(g,6.5);const d=new THREE.Mesh(new THREE.SphereGeometry(6,24,12,0,Math.PI*2,0,Math.PI/2),mats.tglass);d.position.y=.3;g.add(d);
+ for(let i=0;i<14;i++){const p=box(.8,.5+Math.random(),.8,mats.plant);const a=Math.random()*6.28,r=Math.random()*4;p.position.set(Math.cos(a)*r,.5,Math.sin(a)*r);g.add(p)}
+ const l=new THREE.PointLight(0xff66cc,10,16);l.position.y=3;g.add(l);place(g,x,z);return g}
+function addLab(x,z){const g=new THREE.Group();found(g,5);const b=box(7,3,5,mats.hull);b.position.y=1.5;g.add(b);const wn=box(5,.6,.1,mats.cyanE);wn.position.set(0,1.8,2.55);g.add(wn);const dd=new THREE.Mesh(new THREE.SphereGeometry(1.6,14,8,0,Math.PI*2,0,Math.PI/2),mats.hull);dd.position.set(2,3,0);dd.rotation.x=-.6;g.add(dd);const an=cyl(.05,.05,4,mats.dark,4);an.position.set(-2.5,5,0);g.add(an);place(g,x,z);return g}
+const TECH=[{id:'sol',n:'Solar efficiency +25%',c:120,t:10},{id:'bat',n:'Batteries +50%',c:100,t:8},{id:'oxy',n:'O2 efficiency +30%',c:140,t:10},{id:'min',n:'Mining speed +50%',c:120,t:8},{id:'rov',n:'Rover drive +30%',c:150,t:12},{id:'agr',n:'Hydroponics +30%',c:130,t:10}];
+const DEF={solar:{n:'Solar',c:50,f:addSolar},battery:{n:'Battery',c:60,f:addBattery},ox:{n:'O2 Gen',c:80,f:addOx},h2o:{n:'Water',c:80,f:addExt},gh:{n:'Greenhouse',c:100,f:addGH},hab:{n:'Habitat',c:120,f:addHab},lab:{n:'Lab',c:150,f:addLab}};
+function addStruct(type,x,z){const mesh=DEF[type].f(x,z);structures.push({type,x,z,mesh,staff:0})}
+
+// deposits
+const depTypes=[{t:'Iron',c:0x8a5a3a,i:'Fe'},{t:'Ice',c:0xbfe6f5,i:'H2O'}];
+for(let i=0;i<26;i++){const a=hash(i,9)*Math.PI*2,d=45+hash(i,10)*280,x=Math.cos(a)*d,z=Math.sin(a)*d,ty=depTypes[i%2],g=new THREE.Group();
+ for(let k=0;k<6;k++){const r=new THREE.Mesh(new THREE.DodecahedronGeometry(1+hash(i,k)*1.6),M(ty.c,ty.t==='Ice'?.15:.5,ty.t==='Ice'?.1:.5,ty.t==='Ice'?0x1a3040:0));r.position.set((hash(i,k+20)-.5)*6,.6,(hash(i,k+30)-.5)*6);r.castShadow=true;g.add(r)}
+ place(g,x,z);g.visible=false;deposits.push({x,z,type:ty,amount:300+hash(i,5)*500,found:false,mesh:g})}
+
+// steering helper
+function drive(o,tx,tz,dt,vmax,turn){const dx=tx-o.x,dz=tz-o.z,dist=Math.hypot(dx,dz),want=Math.atan2(dx,dz),h0=height(o.x,o.z);let best=want,bc=1e9,bs=0;
+ for(const off of[-.7,-.35,0,.35,.7]){const hd=want+off,s=Math.abs(height(o.x+Math.sin(hd)*6,o.z+Math.cos(hd)*6)-h0)/6,c=s*5+Math.abs(off)*.8;if(c<bc){bc=c;best=hd;bs=s}}
+ if(dist<10){best=want;bs=0}
+ let da=best-o.heading;da=Math.atan2(Math.sin(da),Math.cos(da));o.heading+=Math.max(-1,Math.min(1,da*2.5))*dt*turn;
+ let v=(Math.abs(da)>.8?.3:1)*vmax*Math.max(.25,1-bs*1.2)*(S.dust>.5?.7:1);
+ o.speed+=(v-o.speed)*Math.min(1,dt*3);o.x=Math.max(-SIZE/2+5,Math.min(SIZE/2-5,o.x+Math.sin(o.heading)*o.speed*dt));o.z=Math.max(-SIZE/2+5,Math.min(SIZE/2-5,o.z+Math.cos(o.heading)*o.speed*dt));return dist}
+
+// rovers
+function makeRover(){const g=new THREE.Group(),ch=box(2.6,.7,4,mats.hull);ch.position.y=1.5;g.add(ch);
+ const dk=box(2.2,.15,3.4,mats.solar);dk.position.y=1.9;g.add(dk);const ms=cyl(.07,.07,1.8,mats.dark,6);ms.position.set(.8,2.8,1.3);g.add(ms);
+ const hd=box(.5,.3,.3,mats.dark);hd.position.set(.8,3.7,1.3);g.add(hd);const lid=cyl(.25,.25,.25,mats.amber,10);lid.position.set(-.8,2.1,1.6);g.add(lid);
+ const an=cyl(.03,.03,2,mats.dark,4);an.position.set(-1,3,-1.4);g.add(an);const ar=box(.2,.2,1.6,mats.dark);ar.position.set(0,1.6,2.5);g.add(ar);
+ const lamp=new THREE.SpotLight(0xffffee,0,45,.6,.5);lamp.position.set(0,1.6,2);lamp.target.position.set(0,0,12);g.add(lamp,lamp.target);
+ const wheels=[];for(const sx of[-1,1])for(const sz of[-1.5,0,1.5]){const w=cyl(.55,.55,.5,mats.dark,14);w.rotation.z=Math.PI/2;w.position.set(sx*1.5,.55,sz);g.add(w);wheels.push(w)}
+ g.userData={wheels,lamp};scene.add(g);return g}
+function spawnRover(){const i=rovers.length;rovers.push({id:i,mesh:makeRover(),x:8+i*4,z:8,heading:0,speed:0,battery:100,cargo:0,cargoType:null,state:'IDLE',target:null,task:'Awaiting orders',pitch:0,roll:0})}
+function nearestDeposit(r){let best=null,bd=1e9;for(const d of deposits){if(d.amount<=0)continue;let s=Math.hypot(d.x-r.x,d.z-r.z)-(d.found?60:0);
+ if(d.type.t==='Iron'&&S.Fe<150)s-=40;if(d.type.t==='Ice'&&S.H2O<40)s-=60;for(const o of rovers)if(o!==r&&o.target===d)s+=90;if(s<bd){bd=s;best=d}}return best}
+function newTask(r){const i=r.id;
+ if(r.battery<25){r.state='RETURN';r.target={x:6+i*4,z:6};r.task='Low battery: returning to charge';logMsg('Rover '+(i+1)+' low battery');return}
+ if(r.cargo>0){r.state='DELIVER';r.target={x:6+i*4,z:-6};r.task='Delivering '+r.cargoType.t;return}
+ const d=nearestDeposit(r);if(!d){r.state='IDLE';r.target=null;r.task='No known deposits';return}
+ if(!d.found){r.state='SCOUT';r.target=d;r.task='Surveying unexplored region'}else{r.state='GOTO';r.target=d;r.task='Travelling to '+d.type.t+' deposit'}}
+function stepRover(r,dt){
+ if(!r.target&&r.state!=='CHARGING'){newTask(r);return}
+ if(r.state==='CHARGING'){r.battery=Math.min(100,r.battery+dt*6);r.task='Charging '+r.battery.toFixed(0)+'%';if(r.battery>=95){r.state='IDLE';newTask(r)}return}
+ if(r.state==='MINING'){const d=r.target,t=Math.min(dt*4*(has('min')?1.5:1),d.amount);d.amount-=t;r.cargo+=t;r.battery-=dt*.15;r.task='Mining '+d.type.t+' '+r.cargo.toFixed(0)+'/60';
+  if(r.cargo>=60||d.amount<=0){r.cargoType=d.type;r.state='DELIVER';r.target={x:6+r.id*4,z:-6};if(d.amount<=0){d.mesh.visible=false;logMsg('Deposit depleted')}}return}
+ const dist=drive(r,r.target.x,r.target.z,dt,2.4*(has('rov')?1.3:1),1.1);r.battery-=dt*.08*(r.speed/2);
+ for(const d of deposits)if(!d.found&&Math.hypot(d.x-r.x,d.z-r.z)<60){d.found=true;d.mesh.visible=true;logMsg('Discovered '+d.type.t)}
+ if(dist<(r.state==='DELIVER'||r.state==='RETURN'?7:5)){r.speed=0;
+  if(r.state==='SCOUT')newTask(r);else if(r.state==='GOTO')r.state='MINING';
+  else if(r.state==='DELIVER'){if(r.cargoType.t==='Iron')S.Fe+=r.cargo;else S.ice+=r.cargo;logMsg('Delivered '+r.cargo.toFixed(0)+' '+r.cargoType.i);r.cargo=0;r.state='IDLE';r.target=null;newTask(r)}
+  else if(r.state==='RETURN')r.state='CHARGING'}}
+function updRoverMesh(r,dt){const m=r.mesh,y=height(r.x,r.z),f=3,sn=Math.sin(r.heading),cs=Math.cos(r.heading);
+ const tp=Math.atan2(height(r.x-sn*f,r.z-cs*f)-height(r.x+sn*f,r.z+cs*f),f*2),tr=Math.atan2(height(r.x+cs*2,r.z-sn*2)-height(r.x-cs*2,r.z+sn*2),4);
+ r.pitch+=(tp-r.pitch)*Math.min(1,dt*4);r.roll+=(tr-r.roll)*Math.min(1,dt*4);
+ m.position.set(r.x,y,r.z);m.rotation.order='YXZ';m.rotation.set(r.pitch,r.heading,r.roll);
+ for(const w of m.userData.wheels)w.rotation.x+=r.speed*dt/.55;m.userData.lamp.intensity=(S.hour<6.5||S.hour>22.5)?250:0}
+spawnRover();
+
+// colonists
+const NAMES=['Amara Okafor','Jin Park','Elena Voss','Tomas Reyes','Priya Nair','Liam Doyle','Sofia Rossi','Kofi Mensah','Hana Sato','Marek Novak','Ines Duarte','Yusuf Demir'];
+let nameIdx=0;
+function makeColonist(){const g=new THREE.Group();const b=cyl(.32,.38,.95,mats.suit,10);b.position.y=1.15;g.add(b);
+ const h=new THREE.Mesh(new THREE.SphereGeometry(.3,12,10),mats.suit);h.position.y=1.85;h.castShadow=true;g.add(h);
+ const v=new THREE.Mesh(new THREE.SphereGeometry(.22,10,8),mats.visor);v.position.set(0,1.87,.17);v.scale.set(1.1,.8,.8);g.add(v);
+ const bp=box(.5,.7,.25,mats.dark);bp.position.set(0,1.2,-.35);g.add(bp);const legs=[],arms=[];
+ for(const s of[-1,1]){const p=new THREE.Group();p.position.set(s*.17,.75,0);const l=box(.2,.7,.22,mats.suit);l.position.y=-.35;p.add(l);g.add(p);legs.push(p);
+  const q=new THREE.Group();q.position.set(s*.42,1.55,0);const a=box(.16,.6,.16,mats.suit);a.position.y=-.3;q.add(a);g.add(q);arms.push(q)}
+ g.userData={legs,arms};scene.add(g);return g}
+function spawnColonist(){const a=Math.random()*6.28;const c={name:NAMES[nameIdx++%NAMES.length],x:Math.cos(a)*9,z:Math.sin(a)*9,heading:0,speed:0,walk:0,state:'IDLE',target:null,hunger:90,energy:90,health:100,mood:70,job:colonists.length,mesh:makeColonist(),think:0,age:24+Math.floor(Math.random()*20)};colonists.push(c);return c}
+function pickBuilding(types,c){const l=structures.filter(s=>types.includes(s.type));if(!l.length)return {x:0,z:0,type:'lander'};return l[c.job%l.length]}
+function decide(c){const night=S.hour>=23||S.hour<6;
+ if(S.rad>0&&cnt('hab')){c.state='SHELTER';c.bld=pickBuilding(['hab'],c)}
+ else if(c.energy<20||night){const b=pickBuilding(['hab'],c);c.state='SLEEP';c.bld=b}
+ else if(c.hunger<35&&S.food>0){const b=pickBuilding(['gh'],c);c.state='EAT';c.bld=b}
+ else{const b=pickBuilding(['h2o','gh','ox'],c);c.state='WORK';c.bld=b}
+ const a=c.job*2.1;c.target={x:c.bld.x+Math.cos(a)*6.5,z:c.bld.z+Math.sin(a)*6.5};c.arrived=false}
+function stepColony_C(c,dt,gh){
+ c.hunger-=3*gh;
+ if(c.state==='WORK'&&c.arrived)c.energy-=3.5*gh;else if(c.state!=='SLEEP')c.energy-=1.2*gh;
+ if(S.rad>0&&c.state!=='SHELTER')c.health-=3*gh;if(S.O2<=0||(c.hunger<=0&&S.food<=0))c.health-=6*gh;else c.health=Math.min(100,c.health+1*gh);
+ c.mood=Math.max(0,Math.min(100,c.mood+((c.hunger>50&&c.energy>40&&S.O2>10?65:25)-c.mood)*gh*.1));
+ c.think-=dt;if(c.state==='IDLE'||c.think<=0){decide(c);c.think=4}
+ const d=drive(c,c.target.x,c.target.z,dt,1.4,2.2);
+ if(d<2.2){c.speed*=.5;if(!c.arrived){c.arrived=true}
+  if(c.state==='SLEEP'){c.energy=Math.min(100,c.energy+14*gh);if(!(S.hour>=23||S.hour<6)&&c.energy>85)c.state='IDLE'}
+  else if(c.state==='EAT'){if(S.food>0){const e=Math.min(S.food,1.2*gh);S.food-=e;c.hunger=Math.min(100,c.hunger+e*60)}if(c.hunger>90||S.food<=0)c.state='IDLE'}
+  else if(c.state==='WORK'){if(c.bld.staff!==undefined)c.bld.staff++}}}
+function updColMesh(c,dt){const m=c.mesh;m.position.set(c.x,height(c.x,c.z),c.z);m.rotation.y=c.heading;c.walk+=c.speed*dt*3.2;const sw=Math.sin(c.walk)*Math.min(1,c.speed/1.4)*.7;
+ m.userData.legs[0].rotation.x=sw;m.userData.legs[1].rotation.x=-sw;m.userData.arms[0].rotation.x=-sw*.8;m.userData.arms[1].rotation.x=sw*.8;m.position.y+=Math.abs(Math.sin(c.walk))*.04*Math.min(1,c.speed)}
+
+// build UI
+let buildMode=null;const bar=document.getElementById('bar'),btns={};
+function mk(id,txt,fn){const b=document.createElement('button');b.textContent=txt;b.onclick=fn;bar.appendChild(b);btns[id]=b;return b}
+for(const k in DEF)mk(k,`${DEF[k].n} ${DEF[k].c}`,()=>{buildMode=buildMode===k?null:k;for(const j in DEF)btns[j].classList.toggle('on',buildMode===j);ghost.visible=false});
+mk('rov','Rover 150',()=>{if(S.Fe<150){logMsg('Need 150 Fe');return}S.Fe-=150;spawnRover();logMsg('Rover '+rovers.length+' deployed')});
+mk('ship','Call Ship 80',()=>{const cap=cnt('hab')*4;
+ if(!cnt('hab')||!cnt('ox')||!cnt('h2o')||!cnt('gh')){logMsg('Need habitat, O2, water, greenhouse first');return}
+ if(S.day-S.ship<1){logMsg('Ship still in transit');return}if(S.Fe<80){logMsg('Need 80 Fe');return}if(colonists.length>=cap){logMsg('Habitat full: build more');return}
+ S.Fe-=80;S.ship=S.day;const n=Math.min(3,cap-colonists.length);for(let i=0;i<n;i++)spawnColonist();logMsg('Ship landed with '+n+' colonists')});
+mk('home','Lander',()=>{ctl.target.set(0,LZ+4,0);cam.position.set(30,25,40)});
+mk('fol','Follow',()=>{follow=(follow+1)%3;btns.fol.textContent=['Follow','Rover','Crew'][follow];btns.fol.classList.toggle('on',follow>0)});
+mk('spd','Speed x1',()=>{S.speed=S.speed===1?4:S.speed===4?12:1;btns.spd.textContent='Speed x'+S.speed});
+mk('new','New Game',()=>{localStorage.removeItem('centauri2');location.reload()});
+let gq=0;mk('gfx','Gfx HIGH',()=>{gq=(gq+1)%2;renderer.setPixelRatio(gq?1:Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);sun.shadow.mapSize.set(gq?1024:2048,gq?1024:2048);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}btns.gfx.textContent=gq?'Gfx BALANCED':'Gfx HIGH'});
+const rp=document.createElement('div');rp.style.cssText='position:fixed;left:8px;bottom:62px;width:250px;background:#15171aee;border:1px solid #4a4f55;border-radius:8px;padding:8px;font-size:12px;display:none;z-index:5';document.body.appendChild(rp);
+function renderRP(){const r=S.res;rp.innerHTML='<b style="color:#ffb347">Research</b> '+(cnt('lab')?'':'<span class=r>(build a Lab)</span>')+TECH.map(t=>{const d=has(t.id),c=r.cur===t.id;return `<div style="margin:5px 0">${d?'DONE ':''}${t.n} <span class=c>${c?Math.round(r.prog/t.t*100)+'%':d?'':t.c+' Fe'}</span> ${(!d&&!c)?`<button data-t="${t.id}" style="padding:4px 8px;font-size:11px">Start</button>`:''}</div>`}).join('')}
+rp.addEventListener('click',e=>{const id=e.target.dataset&&e.target.dataset.t;if(!id)return;const t=TECH.find(x=>x.id===id);if(S.res.cur){logMsg('Already researching');return}if(!cnt('lab')){logMsg('Build a Lab first');return}if(S.Fe<t.c){logMsg('Need '+t.c+' Fe');return}S.Fe-=t.c;S.res.cur=id;S.res.prog=0;logMsg('Researching '+t.n);renderRP()});
+setInterval(()=>{if(rp.style.display!=='none')renderRP()},1000);
+mk('res','Research',()=>{rp.style.display=rp.style.display==='none'?'block':'none';renderRP()});
+let follow=0;
+const ghost=new THREE.Mesh(new THREE.CylinderGeometry(5,5,.4,24),new THREE.MeshBasicMaterial({color:0x4fd8e8,transparent:true,opacity:.5}));ghost.visible=false;scene.add(ghost);
+const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();
+function hit(e){mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mouse,cam);const h=ray.intersectObject(terrain)[0];return h&&h.point}
+const cvs=renderer.domElement;cvs.addEventListener('pointermove',e=>{if(!buildMode)return;const p=hit(e);if(p){ghost.visible=true;ghost.position.copy(p).y+=.3}});
+let dn=null;cvs.addEventListener('pointerdown',e=>dn={x:e.clientX,y:e.clientY});
+cvs.addEventListener('pointerup',e=>{if(!buildMode||!dn||Math.hypot(e.clientX-dn.x,e.clientY-dn.y)>6)return;const p=hit(e);if(!p)return;
+ if(Math.hypot(p.x,p.z)<16){logMsg('Too close to lander');return}
+ for(const s of structures)if(Math.hypot(s.x-p.x,s.z-p.z)<11){logMsg('Too close to another building');return}
+ const d=DEF[buildMode];if(S.Fe<d.c){logMsg('Need '+d.c+' Fe');return}S.Fe-=d.c;addStruct(buildMode,p.x,p.z);logMsg('Built '+d.n)});
+// minimap
+const mm=document.getElementById('mm'),mx=mm.getContext('2d'),K=150/SIZE;
+const w2m=(x,z)=>[(x+SIZE/2)*K,(z+SIZE/2)*K];
+mm.addEventListener('pointerdown',e=>{const r=mm.getBoundingClientRect(),x=(e.clientX-r.left)/K-SIZE/2,z=(e.clientY-r.top)/K-SIZE/2;ctl.target.set(x,height(x,z),z);cam.position.set(x+30,height(x,z)+25,z+40);follow=0;btns.fol.textContent='Follow';btns.fol.classList.remove('on')});
+function drawMM(){mx.fillStyle='#16130f';mx.fillRect(0,0,150,150);
+ for(const c of CRATERS){const[a,b]=w2m(c.x,c.z);mx.strokeStyle='#2c2823';mx.beginPath();mx.arc(a,b,c.r*K,0,6.3);mx.stroke()}
+ for(const d of deposits)if(d.found&&d.amount>0){const[a,b]=w2m(d.x,d.z);mx.fillStyle=d.type.t==='Ice'?'#9fe0ff':'#b0703a';mx.fillRect(a-2,b-2,4,4)}
+ mx.fillStyle='#fff';let[a,b]=w2m(0,0);mx.fillRect(a-3,b-3,6,6);
+ for(const s of structures){[a,b]=w2m(s.x,s.z);mx.fillStyle='#ffb347';mx.fillRect(a-2,b-2,4,4)}
+ for(const r of rovers){[a,b]=w2m(r.x,r.z);mx.fillStyle='#4fd8e8';mx.beginPath();mx.arc(a,b,2.5,0,6.3);mx.fill()}
+ for(const c of colonists){[a,b]=w2m(c.x,c.z);mx.fillStyle='#fff';mx.fillRect(a-1,b-1,2,2)}
+ [a,b]=w2m(ctl.target.x,ctl.target.z);mx.strokeStyle='#ff6a5a';mx.strokeRect(a-5,b-5,10,10)}
+
+// simulation
+function sim(gh){
+ S.hour+=gh;if(S.hour>=30){S.hour-=30;S.day++;logMsg('Sol '+S.day+' begins')}
+ const ang=S.hour/30*Math.PI*2-Math.PI/2,el=-Math.cos(S.hour/30*Math.PI*2);S.flux=Math.max(0,el)*(1-S.dust*.75);
+ S.dustT-=gh;if(S.dustT<=0){S.dustT=35+Math.random()*70;S.dustTarget=Math.random()<.4?.5+Math.random()*.5:0;if(S.dustTarget>0)logMsg('DUST STORM approaching')}
+ S.dust+=(S.dustTarget-S.dust)*Math.min(1,gh*.12);
+ const nC=colonists.length,batCap=batCapF();
+ S.solarOut=cnt('solar')*30*S.flux*(has('sol')?1.25:1);S.load=2+cnt('ox')*8+cnt('h2o')*10+cnt('hab')*6+cnt('gh')*12+cnt('lab')*14+(rovers.some(r=>r.state==='CHARGING')?5:0);
+ const net=S.solarOut-S.load;let pOK=1;
+ if(net>=0)S.battery=Math.min(batCap,S.battery+net*gh*.9);else{const need=-net*gh;if(S.battery>=need)S.battery-=need;else{pOK=S.battery/need||0;S.battery=0}}
+ if(S.battery>batCap)S.battery=batCap;
+ for(const s of structures)s.staff=0;
+ for(const c of colonists)c.arrived=c.arrived;
+ // staffing counted from colonists working at their building (accumulated each frame in stepColony_C); use last values
+ const mult=s=>nC===0?.7:.4+.6*Math.min(1,s.prevStaff||0);
+ for(const s of structures){if(s.type==='ox')S.O2+=1.2*gh*pOK*mult(s)*(has('oxy')?1.3:1);if(s.type==='h2o')S.H2O+=.8*gh*pOK*mult(s);if(s.type==='gh'){S.food+=1.6*gh*pOK*mult(s)*(1-S.dust*.3)*(has('agr')?1.3:1);S.H2O-=.2*gh*pOK}}
+ const ice=Math.min(S.ice,4*gh);S.ice-=ice;S.H2O+=ice*.9;
+ S.O2-=(.3+.5*nC)*gh;S.H2O-=(.2+.25*nC)*gh;S.O2=Math.max(0,S.O2);S.H2O=Math.max(0,S.H2O);S.food=Math.max(0,S.food);
+ if(S.res.cur&&cnt('lab')>0&&pOK>.5){S.res.prog+=gh*(1+(nC?.5:0));const T=TECH.find(t=>t.id===S.res.cur);if(S.res.prog>=T.t){S.res.done.push(T.id);logMsg('Research complete: '+T.n);S.res.cur=null;S.res.prog=0}}
+ S.radT-=gh;if(S.radT<=0&&nC>0){S.radT=50+Math.random()*80;S.rad=3+Math.random()*3;logMsg('RADIATION EVENT: shelter in habitats')}if(S.rad>0){S.rad-=gh;if(S.rad<=0){S.rad=0;logMsg('Radiation event over')}}
+ const day=Math.max(0,Math.min(1,el*3+.2)),sd=new THREE.Vector3(Math.cos(ang)*Math.cos(.31),Math.sin(ang),Math.sin(.31)*.6).normalize();
+ sun.position.copy(sd).multiplyScalar(180).add(ctl.target);sun.target.position.copy(ctl.target);sun.intensity=3*day*(1-S.dust*.6);hemi.intensity=.12+.5*day;
+ const sky=new THREE.Color(0x070710).lerp(new THREE.Color(0xc89a78).lerp(new THREE.Color(0x9a7a60),S.dust),day);
+ scene.background.copy(sky);scene.fog.color.copy(sky);scene.fog.near=120*(1-S.dust*.7);scene.fog.far=650*(1-S.dust*.65);
+ stars.material.opacity=Math.max(0,1-day*2.5)*(1-S.dust);skyMat.uniforms.hor.value.copy(sky);skyMat.uniforms.top.value.copy(new THREE.Color(0x040410).lerp(new THREE.Color(0x7a6670).lerp(new THREE.Color(0x9a7a60),S.dust),day));skyMat.uniforms.sd.value.copy(sd);skyMat.uniforms.day.value=day*(1-S.dust*.7);sunDisc.visible=sd.y>-.05;sunDisc.position.copy(cam.position).addScaledVector(sd,2400);sunDisc.material.color.set(S.dust>.3?0xe8a060:0xfff2cc);
+ dust.material.opacity=.12+.5*S.dust;
+ // update staff snapshot
+ for(const c of colonists)if(c.state==='WORK'&&c.arrived&&c.bld&&c.bld.staff!==undefined)c.bld.staff=1;
+ for(const s of structures)s.prevStaff=s.staff;
+ for(const c of colonists)if(c.health<=0){logMsg(c.name+' has died');scene.remove(c.mesh);c.dead=true}
+ for(let i=colonists.length-1;i>=0;i--)if(colonists[i].dead)colonists.splice(i,1);
+ if(!sim.dd||sim.dd!==S.day){sim.dd=S.day;save()}
+}
+function save(){localStorage.setItem('centauri2',JSON.stringify({S:{...S,log:[]},st:structures.map(s=>({type:s.type,x:s.x,z:s.z})),nc:colonists.length,nr:rovers.length,dep:deposits.map(d=>[d.amount,d.found])}))}
+function load(){try{const d=JSON.parse(localStorage.getItem('centauri2'));if(!d)return false;Object.assign(S,d.S);
+ d.st.forEach(s=>addStruct(s.type,s.x,s.z));for(let i=1;i<d.nr;i++)spawnRover();for(let i=0;i<d.nc;i++)spawnColonist();
+ d.dep.forEach((v,i)=>{deposits[i].amount=v[0];deposits[i].found=v[1];deposits[i].mesh.visible=v[1]&&v[0]>0});return true}catch(e){return false}}
+if(!load()){addStruct('solar',-20,14)}
+logMsg('Landing complete.');
+
+// dust motion
+const dpa=dGeo.attributes.position;
+function moveDust(dt){const w=3+S.dust*14,cx0=cam.position.x,cz0=cam.position.z,cy0=cam.position.y;
+ for(let i=0;i<DN;i++){let x=dpa.getX(i)+w*dt,y=dpa.getY(i)+Math.sin(i+performance.now()*.001)*dt*.5,z=dpa.getZ(i)+w*.3*dt;
+  const px=cx0+((x-cx0+70)%140+140)%140-70,pz=cz0+((z-cz0+70)%140+140)%140-70,py=cy0-20+(((y-(cy0-20))%60)+60)%60;dpa.setXYZ(i,px,py,pz)}dpa.needsUpdate=true}
+
+function hud(){const f=(n,lo)=>`<span class="${n<lo?'r':'c'}">${n.toFixed(0)}</span>`,batCap=batCapF();
+ const crew=colonists.slice(0,5).map(c=>`${c.name.split(' ')[0]}: ${c.state.toLowerCase()} H${c.hunger.toFixed(0)} E${c.energy.toFixed(0)}`).join('<br>');
+ document.getElementById('hud').innerHTML=`<b>CENTAURI</b> Sol ${S.day} ${String(Math.floor(S.hour)).padStart(2,'0')}:${String(Math.floor(S.hour%1*60)).padStart(2,'0')}<br>
+ Solar <span class=c>${S.solarOut.toFixed(0)}</span> kW | Load ${S.load.toFixed(0)} kW | Bat <span class=c>${S.battery.toFixed(0)}/${batCap}</span><br>
+ O2 ${f(S.O2,20)} H2O ${f(S.H2O,15)} Food ${f(S.food,10)} Fe <b>${S.Fe.toFixed(0)}</b><br>Dust ${(S.dust*100).toFixed(0)}%${S.rad>0?' <span class=r>RADIATION</span>':''} | Crew ${colonists.length}/${cnt('hab')*4}<hr style="border-color:#333;margin:4px 0">
+ ${rovers.map((r,i)=>`<b>R${i+1}</b> ${r.state} ${r.battery.toFixed(0)}% ${(r.speed*3.6).toFixed(0)}km/h<br>&nbsp;${r.task}`).join('<br>')}${crew?'<hr style="border-color:#333;margin:4px 0">'+crew:''}`}
+
+let last=performance.now();
+function loop(t){requestAnimationFrame(loop);const dt=Math.min(.1,(t-last)/1000);last=t;
+ for(let i=0;i<S.speed;i++){for(const r of rovers)stepRover(r,dt);for(const c of colonists)stepColony_C(c,dt,dt/12)}
+ sim(dt/12*S.speed);for(const r of rovers)updRoverMesh(r,dt);for(const c of colonists)updColMesh(c,dt);
+ if(follow===1&&rovers[0])ctl.target.lerp(rovers[0].mesh.position,.1);if(follow===2&&colonists[0])ctl.target.lerp(colonists[0].mesh.position,.1);
+ ctl.update();const cy=height(cam.position.x,cam.position.z)+2.5;if(cam.position.y<cy)cam.position.y=cy;
+ stars.position.copy(cam.position);skyDome.position.copy(cam.position);moveDust(dt);hud();drawMM();renderer.render(scene,cam)}
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+ctl.target.set(0,LZ+4,0);document.getElementById('load').style.display='none';requestAnimationFrame(loop);
+}
+</script></body></html>
